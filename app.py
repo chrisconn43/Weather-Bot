@@ -3031,7 +3031,7 @@ def _recommendation(res, cost):
     if sugg:
         add("⚠️", "Suggested changes: " + "; ".join(f"{r['Setting']} {r['Now']} to {r['Suggested']}" for r in sugg) + ".")
     else:
-        add("✅", "Suggested changes: none; no tested setting beats the current ones.")
+        add("ℹ️", "Suggested changes: none; no tested setting beats the current ones.")
 
     # 4 calibration
     curve = res.get("curve")
@@ -3044,7 +3044,7 @@ def _recommendation(res, cost):
             if m - k > 0.03:
                 add("❌", f"Calibration: when the model is 70%+ sure it is overconfident by {m:.0%}; Kalshi is off by {k:+.0%}.")
             else:
-                add("✅", "Calibration: at 70%+ the model's confidence is about as honest as Kalshi's.")
+                add("ℹ️", "Calibration: at 70%+ the model's confidence is about as honest as Kalshi's.")
 
     # 5 timing
     tim = res.get("timing")
@@ -3168,7 +3168,7 @@ def render_model_verdict(saved_settings):
     st.caption(f"{res['stored']:,} market outcomes saved. Uses your SAVED settings "
                f"(model weight {s['model_weight']:.0%}).")
 
-    st.markdown("**1. Does the model beat Kalshi's price?**")
+    st.markdown("**1. Does the model beat Kalshi's price? (by coin)**")
     st.select_slider("Compare at (minutes left)", options=[3, 5, 8, 10], value=5,
                      key="verdict_checkpoint",
                      help="Which moment in each market the model and Kalshi's price are scored at. "
@@ -3189,7 +3189,7 @@ def render_model_verdict(saved_settings):
     show_df_logos(pd.DataFrame(rows))
     st.caption("Brier: lower is better. The model only adds value if its Brier is clearly below Kalshi's (t-stat above 2.5).")
 
-    st.markdown("**2. What your saved settings would have made on every recorded market**")
+    st.markdown("**2. What your saved settings would have made on every recorded market (by coin)**")
     sim = res["sim"]
     if sim.empty:
         st.caption("No scored markets yet.")
@@ -3211,31 +3211,10 @@ def render_model_verdict(saved_settings):
                 + f". Status: {w['status']}")
         st.caption("1 contract per trade, fees included. A guide, not a promise.")
 
-    st.markdown("**3. Suggested changes**")
-    sugg = res.get("suggestions") or []
-    if sugg:
-        show_df(pd.DataFrame(sugg))
-        st.caption("Change one setting at a time and judge it again after a day or two. Nothing is applied automatically.")
-    elif (res.get("overall") or ("",))[0] == "info":
-        st.caption("Suggestions appear once enough markets are scored.")
-    else:
-        st.success("No setting change is supported by the data: the current values are as good "
-                   "as the alternatives tried.")
-    for key, title in (("whatif_edge", "What if the edge bar were different?"),
-                       ("whatif_price", "What if the highest price were different?")):
-        tbl = res.get(key)
-        if tbl is not None and not tbl.empty:
-            with st.expander(title):
-                shown = tbl.drop(columns=[c for c in tbl.columns if c.startswith("_")]).copy()
-                for col in ("Win rate", "Return on money risked"):
-                    shown[col] = shown[col].apply(
-                        lambda v: f"{v:.1%}" if v is not None and v == v else "—")
-                show_df(shown)
-
     st.select_slider("Shadow model and Variants tabs: compare at (minutes left)", options=[3, 5, 8, 10],
                      value=5, key="verdict_checkpoint2",
                      help="Which moment in each market the Shadow model and Variants tabs score at.")
-    _tabs = st.tabs(["Calibration", "Early vs late", "Shadow model", "Variants", "Sudden edges", "Fees & bias", "Order flow"])
+    _tabs = st.tabs(["Calibration", "Early vs late", "Shadow model", "Variants", "Sudden edges", "Fees & bias", "Order flow", "What if settings"])
     with _tabs[0]:
         curve = res["curve"]
         if curve is None or curve.empty:
@@ -3427,12 +3406,36 @@ def render_model_verdict(saved_settings):
                        "book imbalance beyond 0.5. Four rules fixed in advance; trust only t of 3+ on "
                        f"{FLOW_MIN_TRADES}+ trades, confirmed on newer markets.")
 
+    with _tabs[7]:
+        any_whatif = False
+        for key, title in (("whatif_edge", "If the edge bar were different"),
+                           ("whatif_price", "If the highest price were different")):
+            tbl = res.get(key)
+            if tbl is not None and not tbl.empty:
+                any_whatif = True
+                st.markdown(f"**{title}**")
+                shown = tbl.drop(columns=[c for c in tbl.columns if c.startswith("_")]).copy()
+                for col in ("Win rate", "Return on money risked"):
+                    shown[col] = shown[col].apply(
+                        lambda v: f"{v:.1%}" if v is not None and v == v else "—")
+                show_df(shown)
+        if any_whatif:
+            st.caption("Your saved settings replayed on past markets with only this one setting changed. "
+                       "1 contract per trade, fees included.")
+        else:
+            st.caption("Appears once enough markets are scored.")
+
     st.divider()
     st.markdown("### Recommendation")
     kind, headline, notes = _recommendation(res, cs)
     {"good": st.success, "bad": st.error, "mixed": st.warning}.get(kind, st.info)(headline)
-    for icon, text in notes:
-        st.markdown(f"{icon} {text}")
+    for label, icons in (("Worth a closer look", ("✅", "⚠️")), ("Still collecting data", ("⏳",)),
+                         ("No edge found", ("❌",)), ("For reference", ("ℹ️",))):
+        group = [(i, x) for i, x in notes if i in icons]
+        if group:
+            st.markdown(f"**{label}**")
+            for icon, text in group:
+                st.markdown(f"{icon} {text}")
 
 # ---------------------------- Session state ---------------------------------
 if "paper_trades" not in st.session_state:
