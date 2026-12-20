@@ -166,6 +166,7 @@ with st.sidebar:
     min_edge = st.slider("Min edge after fees (%)", 1, 20, 6) / 100
     slippage = st.slider("Paper slippage (¢)", 0, 5, 1) / 100
     max_spread = st.slider("Max bid-ask spread (¢)", 1, 30, 8) / 100
+    max_gap = st.slider("Max model-vs-market gap (pts)", 5, 60, 20) / 100
     bankroll = st.number_input("Paper bankroll ($)", 100.0, 100000.0, 1000.0, 50.0)
     risk_pct = st.slider("Risk per trade (% bankroll)", 0.5, 5.0, 1.0, 0.5) / 100
     include_tomorrow = st.checkbox("Include tomorrow's market", False)
@@ -238,13 +239,20 @@ for day in days:
     for (m, label, br), p in zip(rows, probs):
         ya, yb = px(m, "yes_ask"), px(m, "yes_bid")
         if ya is None or yb is None or ya - yb > max_spread:
-            table.append({"Bracket": label, "Bid": yb, "Ask": ya, "Model": p,
-                          "Edge": None, "Signal": "no/wide market"})
+            table.append({"Bracket": label, "Bid": yb, "Ask": ya, "Mkt %": None,
+                          "Model %": p * 100, "Edge %": None, "Signal": "no/wide market"})
             continue
-        ev = evaluate(p, (ya + yb) / 2, ya, 1.0 - yb, model_weight, slippage, min_edge)
-        sig = f"BUY {ev['side']} @ {ev['price']:.2f}" if ev and ev["trade"] else "—"
-        table.append({"Bracket": label, "Bid": yb, "Ask": ya, "Model": p,
-                      "Edge": ev["edge"] if ev else None, "Signal": sig})
+        mid = (ya + yb) / 2
+        ev = evaluate(p, mid, ya, 1.0 - yb, model_weight, slippage, min_edge)
+        suspect = abs(p - mid) > max_gap  # huge disagreement = probably model error, not edge
+        if ev and ev["trade"] and suspect:
+            ev["trade"] = False
+            sig = "SKIP: model far from market"
+        else:
+            sig = f"BUY {ev['side']} @ {ev['price']:.2f}" if ev and ev["trade"] else "—"
+        table.append({"Bracket": label, "Bid": yb, "Ask": ya, "Mkt %": mid * 100,
+                      "Model %": p * 100,
+                      "Edge %": ev["edge"] * 100 if ev else None, "Signal": sig})
 
         if auto_trade and ev and ev["trade"]:
             open_n = sum(1 for t in st.session_state.trades
@@ -262,8 +270,9 @@ for day in days:
     st.dataframe(pd.DataFrame(table), hide_index=True, use_container_width=True,
                  column_config={"Bid": st.column_config.NumberColumn(format="$%.2f"),
                                 "Ask": st.column_config.NumberColumn(format="$%.2f"),
-                                "Model": st.column_config.NumberColumn(format="%.1f%%", help="Raw model prob (x100)"),
-                                "Edge": st.column_config.NumberColumn(format="%.1f%%")})
+                                "Mkt %": st.column_config.NumberColumn(format="%.0f%%"),
+                                "Model %": st.column_config.NumberColumn(format="%.0f%%"),
+                                "Edge %": st.column_config.NumberColumn(format="%.1f%%")})
 
 # ---------------------------- Settle paper trades ----------------------------
 for t in st.session_state.trades:
